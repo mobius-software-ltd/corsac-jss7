@@ -296,6 +296,26 @@ public class ParameterTest {
 
     }
 
+    /**
+     * RFC 4666 3.4.5: the first 16 bits of User/Cause are Unavailability Cause, the second 16 bits are MTP3-User Identity
+     */
+    @Test
+    public void testUserCauseWireFormat() throws IOException {
+        // Tag = 0x0204, Length = 8, Cause = 1 (Unequipped Remote User), User = 5 (ISUP)
+        byte[] expected = new byte[] { 0x02, 0x04, 0x00, 0x08, 0x00, 0x01, 0x00, 0x05 };
+
+        UserCauseImpl usrCa = (UserCauseImpl) factory.createUserCause(5, 1);
+        usrCa.write(out);
+
+        byte[] data = new byte[out.readableBytes()];
+        out.getBytes(out.readerIndex(), data);
+        assertTrue(Arrays.equals(expected, data));
+
+        UserCauseImpl usrCa2 = (UserCauseImpl) factory.createParameter(getTag(expected), getValue(expected));
+        assertEquals(1, usrCa2.getCause());
+        assertEquals(5, usrCa2.getUser());
+    }
+
     @Test
     public void testASPIdentifier() throws IOException {
         ASPIdentifierImpl rc = (ASPIdentifierImpl) factory.createASPIdentifier(12234445);

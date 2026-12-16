@@ -45,15 +45,16 @@ public class UserCauseImpl extends ParameterImpl implements UserCause {
     protected UserCauseImpl(ByteBuf value) {
         this.tag = Parameter.User_Cause;
 
-        this.user = 0;
-        this.user |= value.readByte() & 0xFF;
-        this.user <<= 8;
-        this.user |= value.readByte() & 0xFF;
-
+        // RFC 4666 3.4.5: Unavailability Cause (16 bits) goes first, MTP3-User Identity (16 bits) goes second
         this.cause = 0;
         this.cause |= value.readByte() & 0xFF;
         this.cause <<= 8;
         this.cause |= value.readByte() & 0xFF;
+
+        this.user = 0;
+        this.user |= value.readByte() & 0xFF;
+        this.user <<= 8;
+        this.user |= value.readByte() & 0xFF;
     }
 
     protected UserCauseImpl(int user, int cause) {
@@ -68,11 +69,11 @@ public class UserCauseImpl extends ParameterImpl implements UserCause {
         // indicators;
         this.value = Unpooled.buffer(4);
         // encode routing context
-        value.writeByte((byte) (this.user >> 8));
-        value.writeByte((byte) (this.user));
-
         value.writeByte((byte) (this.cause >> 8));
         value.writeByte((byte) (this.cause));
+
+        value.writeByte((byte) (this.user >> 8));
+        value.writeByte((byte) (this.user));
 
     }
 
