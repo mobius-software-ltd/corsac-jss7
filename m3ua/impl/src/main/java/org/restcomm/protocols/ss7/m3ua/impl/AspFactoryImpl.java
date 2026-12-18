@@ -74,6 +74,7 @@ import org.restcomm.protocols.ss7.m3ua.message.ssnm.DestinationUnavailable;
 import org.restcomm.protocols.ss7.m3ua.message.ssnm.SignallingCongestion;
 import org.restcomm.protocols.ss7.m3ua.message.transfer.PayloadData;
 import org.restcomm.protocols.ss7.m3ua.parameter.ASPIdentifier;
+import org.restcomm.protocols.ss7.m3ua.parameter.Parameter;
 import org.restcomm.protocols.ss7.m3ua.parameter.ParameterFactory;
 
 import com.mobius.software.telco.protocols.ss7.common.UUIDGenerator;
@@ -543,6 +544,8 @@ public class AspFactoryImpl implements AssociationListener, AspFactory {
 			case MessageClass.TRANSFER_MESSAGES:
 				PayloadData payload = (PayloadData) message;
 				int seqControl = payload.getData().getSLS();
+				// routing and stream use the full SLS, the wire gets its low bits
+				this.maskSls(byteBuf);
 				payloadData = new org.restcomm.protocols.api.PayloadData(byteBuf.readableBytes(), byteBuf, true, false,
 						SCTP_PAYLOAD_PROT_ID_M3UA, this.slsTable[seqControl]);
 				break;
@@ -556,6 +559,34 @@ public class AspFactoryImpl implements AssociationListener, AspFactory {
 		} catch (Throwable e) {
 			logger.error(String.format("Error while trying to send PayloadData to SCTP layer. M3UAMessage=%s", message),
 					e);
+		}
+	}
+
+	// RFC 4666 3.3.1: the SLS octet carries only the routing label SLS bits
+	private void maskSls(ByteBuf byteBuf) {
+		if (this.m3UAManagementImpl == null)
+			return;
+
+		int slsMask = this.m3UAManagementImpl.getRoutingLabelFormat().getMaxSls() - 1;
+		// skip the common header, then walk the parameters
+		int index = byteBuf.readerIndex() + 8;
+		while (index + 4 <= byteBuf.writerIndex()) {
+			int tag = byteBuf.getUnsignedShort(index);
+			int length = byteBuf.getUnsignedShort(index + 2);
+			if (length < 4)
+				return;
+
+			if (tag == Parameter.Protocol_Data) {
+				// value is OPC(4) DPC(4) SI NI MP SLS
+				int slsIndex = index + 4 + 11;
+				if (length >= 16)
+					byteBuf.setByte(slsIndex, byteBuf.getByte(slsIndex) & slsMask);
+
+				return;
+			}
+
+			// parameters are padded to a multiple of 4 octets
+			index += (length + 3) & ~3;
 		}
 	}
 
