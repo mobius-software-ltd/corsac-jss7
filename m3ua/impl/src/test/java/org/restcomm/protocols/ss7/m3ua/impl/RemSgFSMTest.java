@@ -635,6 +635,166 @@ public class RemSgFSMTest extends SgFSMHarness {
 	}
 
 	@Test
+	public void testSlsOnWire() throws Exception {
+		int m3uaManagementEventsSeq = 0;
+
+		Mtp3TransferPrimitiveFactory factory = this.clientM3UAMgmt.getMtp3TransferPrimitiveFactory();
+
+		this.transportManagement.addAssociation(null, 0, null, 0, "testAssoc1");
+
+		this.transportManagement.addAssociation(null, 0, null, 0, "testAssoc2");
+
+		// Define 1st AS
+		AsImpl remAs1 = (AsImpl) this.clientM3UAMgmt.createAs("testas1", Functionality.AS, ExchangeType.SE, null, null,
+				null, 1, null);
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AsCreated,
+				System.currentTimeMillis(), new Object[] { remAs1 }, m3uaManagementEventsSeq++)));
+
+		// Define 2nd AS
+		AsImpl remAs2 = (AsImpl) clientM3UAMgmt.createAs("testas2", Functionality.AS, ExchangeType.SE, null, null, null,
+				1, null);
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AsCreated,
+				System.currentTimeMillis(), new Object[] { remAs2 }, m3uaManagementEventsSeq++)));
+
+		// Define AspFactory 1
+		AspFactoryImpl aspFactoryImpl1 = (AspFactoryImpl) clientM3UAMgmt.createAspFactory("testasp1", "testAssoc1",
+				false);
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AspFactoryCreated,
+				System.currentTimeMillis(), new Object[] { aspFactoryImpl1 }, m3uaManagementEventsSeq++)));
+
+		// Define AspFactory 2
+		AspFactoryImpl aspFactoryImpl2 = (AspFactoryImpl) clientM3UAMgmt.createAspFactory("testasp2", "testAssoc2",
+				false);
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AspFactoryCreated,
+				System.currentTimeMillis(), new Object[] { aspFactoryImpl2 }, m3uaManagementEventsSeq++)));
+
+		// TODO : Call start from management
+		aspFactoryImpl1.start();
+		aspFactoryImpl2.start();
+
+		AspImpl remAsp1 = clientM3UAMgmt.assignAspToAs("testas1", "testasp1");
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AspAssignedToAs,
+				System.currentTimeMillis(), new Object[] { remAs1, remAsp1 }, m3uaManagementEventsSeq++)));
+
+		AspImpl remAsp2 = clientM3UAMgmt.assignAspToAs("testas2", "testasp2");
+		assertTrue(this.m3uaManagementEventListenerImpl.validateEvent(new TestEvent(TestEventType.AspAssignedToAs,
+				System.currentTimeMillis(), new Object[] { remAs2, remAsp2 }, m3uaManagementEventsSeq++)));
+
+		// Create Route
+		this.clientM3UAMgmt.addRoute(2, -1, -1, "testas1");
+		this.clientM3UAMgmt.addRoute(2, -1, -1, "testas2");
+
+		// Signal for Communication UP
+		TestAssociation testAssociation1 = (TestAssociation) this.transportManagement.getAssociation("testAssoc1");
+		testAssociation1.signalCommUp();
+
+		// Signal for Communication UP
+		TestAssociation testAssociation2 = (TestAssociation) this.transportManagement.getAssociation("testAssoc2");
+		testAssociation2.signalCommUp();
+
+		// Once communication is UP, ASP_UP should have been sent.
+		assertTrue(validateMessage(testAssociation1, MessageClass.ASP_STATE_MAINTENANCE, MessageType.ASP_UP, -1, -1));
+		assertTrue(validateMessage(testAssociation2, MessageClass.ASP_STATE_MAINTENANCE, MessageType.ASP_UP, -1, -1));
+
+		// The other side will send ASP_UP_ACK and after that NTFY(AS-INACTIVE)
+		// for both the AS
+		M3UAMessageImpl message = messageFactory.createMessage(MessageClass.ASP_STATE_MAINTENANCE,
+				MessageType.ASP_UP_ACK);
+		aspFactoryImpl1.read(message);
+		aspFactoryImpl2.read(message);
+
+		Notify notify = (Notify) messageFactory.createMessage(MessageClass.MANAGEMENT, MessageType.NOTIFY);
+		Status status = parmFactory.createStatus(Status.STATUS_AS_State_Change, Status.INFO_AS_INACTIVE);
+		notify.setStatus(status);
+		aspFactoryImpl1.read(notify);
+		aspFactoryImpl2.read(notify);
+
+		// The other side will send ASP_ACTIVE_ACK and after that NTFY(AS-ACTIVE)
+		ASPActiveAck aspActiveAck = (ASPActiveAck) messageFactory.createMessage(MessageClass.ASP_TRAFFIC_MAINTENANCE,
+				MessageType.ASP_ACTIVE_ACK);
+		aspFactoryImpl1.read(aspActiveAck);
+		aspFactoryImpl2.read(aspActiveAck);
+
+		notify = (Notify) messageFactory.createMessage(MessageClass.MANAGEMENT, MessageType.NOTIFY);
+		status = parmFactory.createStatus(Status.STATUS_AS_State_Change, Status.INFO_AS_ACTIVE);
+		notify.setStatus(status);
+		aspFactoryImpl1.read(notify);
+
+		// Check if MTP3 RESUME received
+		// lets wait for 2second to receive the MTP3 primitive before giving up
+		receiveSemaphore.tryAcquire(5000, TimeUnit.MILLISECONDS);
+
+		// The route should be RESUME
+		Mtp3Primitive mtp3Primitive = this.mtp3UserPartListener.rxMtp3PrimitivePoll();
+		assertNotNull(mtp3Primitive);
+		assertEquals(Mtp3Primitive.RESUME, mtp3Primitive.getType());
+
+		aspFactoryImpl2.read(notify);
+
+		// Send Transfer Message and check load balancing behavior
+		// int si, int ni, int mp, int opc, int dpc, int sls, byte[] data,
+		// RoutingLabelFormat pointCodeFormat
+
+		testAssociation1.clearRxMessages();
+		testAssociation2.clearRxMessages();
+
+		this.sentMessages.set(0);
+		for (int sls = 0; sls < 256; sls++) {
+			Mtp3TransferPrimitive mtp3TransferPrimitive = factory.createMtp3TransferPrimitive(3, 1, 0, 1, 2, sls,
+					Unpooled.wrappedBuffer(new byte[] { 1, 2, 3, 4 }));
+
+			clientM3UAMgmt.sendMessage(mtp3TransferPrimitive, this.getSendMessageCallback(256));
+		}
+		SgFSMHarness.acquire(sendSemaphore, 500L);
+
+		// bit 7 of the SLS picks the AS, only 4 bits go on the wire (ITU)
+		for (int count = 0; count < 128; count++) {
+			PayloadDataImpl payload = (PayloadDataImpl) testAssociation1.txPoll();
+			assertNotNull(payload);
+			assertTrue(payload.getData().getSLS() < 16);
+		}
+
+		for (int count = 0; count < 128; count++) {
+			PayloadDataImpl payload = (PayloadDataImpl) testAssociation2.txPoll();
+			assertNotNull(payload);
+			assertTrue(payload.getData().getSLS() < 16);
+		}
+
+		// No more messages to be transmitted
+		assertFalse(validateMessage(testAssociation1, MessageClass.TRANSFER_MESSAGES, MessageType.PAYLOAD, -1, -1));
+		assertFalse(validateMessage(testAssociation2, MessageClass.TRANSFER_MESSAGES, MessageType.PAYLOAD, -1, -1));
+
+		// Bring down one AS1
+		// Lets stop ASP Factory
+		aspFactoryImpl1.stop();
+
+		ASPDownAck aspDownAck = (ASPDownAck) messageFactory.createMessage(MessageClass.ASP_STATE_MAINTENANCE,
+				MessageType.ASP_DOWN_ACK);
+		aspFactoryImpl1.read(aspDownAck);
+
+		// lets wait for 3 seconds to receive the MTP3 primitive before giving
+		// up. We know Pending timeout is 2 secs
+		receiveSemaphore.tryAcquire(5000, TimeUnit.MILLISECONDS);
+		// PAUSE for DPC 2
+		mtp3Primitive = this.mtp3UserPartListener.rxMtp3PrimitivePoll();
+		assertNull(mtp3Primitive);
+
+		// Bring down one AS2
+		// Lets stop ASP Factory
+		aspFactoryImpl2.stop();
+		aspFactoryImpl2.read(aspDownAck);
+
+		// lets wait for 3 seconds to receive the MTP3 primitive before giving
+		// up. We know Pending timeout is 2 secs
+		receiveSemaphore.tryAcquire(5000, TimeUnit.MILLISECONDS);
+		// PAUSE for DPC 2
+		mtp3Primitive = this.mtp3UserPartListener.rxMtp3PrimitivePoll();
+		assertNotNull(mtp3Primitive);
+		assertEquals(Mtp3Primitive.PAUSE, mtp3Primitive.getType());
+		assertEquals(2, mtp3Primitive.getAffectedDpc());
+	}
+
+	@Test
 	public void testSingleAspInMultipleAs() throws Exception {
 		// 5.1.1.3. Single ASP in Multiple Application Servers (Each with "1+0"
 		// Sparing)
