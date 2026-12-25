@@ -404,7 +404,7 @@ public class SignalingNetworkManagementHandler extends MessageHandler {
 						UserCause userCause = dupu.getUserCause();
 						cause = userCause.getCause();
 						Mtp3StatusPrimitive mtpPausePrimi = new Mtp3StatusPrimitive(affectedPcs[i],
-								Mtp3StatusCause.getMtp3StatusCause(cause), 0, 0);
+								getMtp3StatusCause(cause), 0, 0);
 						((AsImpl) aspImpl.getAs()).getM3UAManagement().sendStatusMessageToLocalUser(mtpPausePrimi, super.dummyCallback);
 					}
 				} else
@@ -447,7 +447,7 @@ public class SignalingNetworkManagementHandler extends MessageHandler {
 							UserCause userCause = dupu.getUserCause();
 							cause = userCause.getCause();
 							Mtp3StatusPrimitive mtpPausePrimi = new Mtp3StatusPrimitive(affectedPcs[i],
-									Mtp3StatusCause.getMtp3StatusCause(cause), 0, 0);
+									getMtp3StatusCause(cause), 0, 0);
 							((AsImpl) aspImpl.getAs()).getM3UAManagement().sendStatusMessageToLocalUser(mtpPausePrimi, super.dummyCallback);
 						}
 					} else
@@ -475,6 +475,25 @@ public class SignalingNetworkManagementHandler extends MessageHandler {
 				logger.warn(String.format("Received DRST message for AS side. Not implemented yet", drst));
 		} else {
 			// TODP log error
+		}
+	}
+
+	/**
+	 * Maps M3UA DUPU Unavailability Cause (RFC 4666 3.4.5: 0 - Unknown, 1 -
+	 * Unequipped Remote User, 2 - Inaccessible Remote User) to MTP3 status cause.
+	 * The numeric codes of {@link Mtp3StatusCause} are shifted by one because its
+	 * value 0 is SignallingNetworkCongested, so the M3UA value must not be passed
+	 * as is.
+	 */
+	protected static Mtp3StatusCause getMtp3StatusCause(int m3uaUnavailabilityCause) {
+		switch (m3uaUnavailabilityCause) {
+		case 1:
+			return Mtp3StatusCause.UserPartUnavailability_UnequippedRemoteUser;
+		case 2:
+			return Mtp3StatusCause.UserPartUnavailability_InaccessibleRemoteUser;
+		default:
+			// 0 - Unknown and any value that is not defined by RFC 4666
+			return Mtp3StatusCause.UserPartUnavailability_Unknown;
 		}
 	}
 
